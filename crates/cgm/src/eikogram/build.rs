@@ -140,6 +140,7 @@ impl Builder {
             dash: None,
             cap: None,
             join: None,
+            opacity: 1.0,
         }
     }
 
@@ -164,6 +165,7 @@ impl Builder {
             dash: None,
             cap: None,
             join: None,
+            opacity: 1.0,
         })
     }
 
@@ -208,6 +210,7 @@ impl Builder {
         }
         Fill {
             style: FillStyle::HatchRef { id },
+            opacity: 1.0,
         }
     }
 
@@ -277,6 +280,7 @@ impl Builder {
         }
         Fill {
             style: FillStyle::PatternRef { id },
+            opacity: 1.0,
         }
     }
 
@@ -286,6 +290,7 @@ impl Builder {
             stroke: Some(self.line_stroke(style)),
             clip: None,
             stroke_from_fill: false,
+            opacity: 1.0,
         }
     }
 
@@ -297,6 +302,7 @@ impl Builder {
             stroke,
             clip: None,
             stroke_from_fill: false,
+            opacity: 1.0,
         }
     }
 
@@ -519,6 +525,7 @@ impl Builder {
                         stroke,
                         clip: None,
                         stroke_from_fill: false,
+                        opacity: 1.0,
                     };
                     let geometry = polygon_geometry(&polygon.points, self.xmin, self.ymax);
                     self.items.push(path_item(
@@ -860,6 +867,7 @@ impl Builder {
                                     stroke: None,
                                     clip: None,
                                     stroke_from_fill: false,
+                                    opacity: 1.0,
                                 },
                                 Arrangement::RegionFillFirst,
                             ));
@@ -871,6 +879,7 @@ impl Builder {
                                 dash: None,
                                 cap: None,
                                 join: None,
+                                opacity: 1.0,
                             };
                             self.items.push(shape_item(
                                 ShapeKind::Ellipse {
@@ -884,6 +893,7 @@ impl Builder {
                                     stroke: Some(stroke),
                                     clip: None,
                                     stroke_from_fill: false,
+                                    opacity: 1.0,
                                 },
                                 Arrangement::RegionFillFirst,
                             ));
@@ -918,12 +928,14 @@ impl Builder {
                                 dash: None,
                                 cap: None,
                                 join: None,
+                                opacity: 1.0,
                             };
                             let paint = PathPaint {
                                 fill: None,
                                 stroke: Some(stroke),
                                 clip: None,
                                 stroke_from_fill: false,
+                                opacity: 1.0,
                             };
                             self.items.push(path_item(
                                 geometry,

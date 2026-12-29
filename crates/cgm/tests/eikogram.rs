@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use eikogram::{
     Arrangement, BaselineMode, Canvas, Color, CoordJoin, DeviceRect, Draw, DrawBody, Drawing, Fill,
-    FromDrawing, Item, PathPaint, Preamble, ShapeDraw, ShapeKind, Stroke, TextAnchor, TextDraw,
-    ToDrawing, Width,
+    FromDrawing, Gradient, GradientPoint, GradientStop, Item, PathPaint, Preamble, ShapeDraw,
+    ShapeKind, Stroke, TextAnchor, TextDraw, ToDrawing, Width,
 };
 use eikogram_cgm::eikogram::{document_to_drawing, project};
 use eikogram_cgm::Document;
@@ -154,8 +154,12 @@ fn test_canvas(width: f64, height: f64) -> Canvas {
 }
 
 fn draw_item(body: DrawBody) -> Item {
+    draw_item_with(PathPaint::default(), body)
+}
+
+fn draw_item_with(paint: PathPaint, body: DrawBody) -> Item {
     Item::Draw(Draw {
-        paint: PathPaint::default(),
+        paint,
         arrangement: Arrangement::RegionFillFirst,
         body,
         origin: None,
@@ -165,6 +169,17 @@ fn draw_item(body: DrawBody) -> Item {
         world_transform: None,
         provenance: None,
         device_paint: None,
+    })
+}
+
+fn rect_shape() -> DrawBody {
+    DrawBody::Shape(ShapeDraw {
+        kind: ShapeKind::Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+        },
     })
 }
 
@@ -208,6 +223,7 @@ fn the_full_fixture_projects_to_the_expected_drawing() {
             dash: None,
             cap: None,
             join: None,
+            opacity: 1.0,
         })
     );
     let DrawBody::Path(path) = &first.body else {
@@ -238,6 +254,7 @@ fn the_full_fixture_projects_to_the_expected_drawing() {
             dash: None,
             cap: None,
             join: None,
+            opacity: 1.0,
         })
     );
     let DrawBody::Path(polygon) = &second.body else {
@@ -350,6 +367,7 @@ fn the_full_fixture_projects_to_the_expected_drawing() {
             dash: None,
             cap: None,
             join: None,
+            opacity: 1.0,
         })
     );
 
@@ -436,6 +454,7 @@ fn real_vdc_fractional_geometry_round_trips() {
             dash: None,
             cap: None,
             join: None,
+            opacity: 1.0,
         })
     );
     let DrawBody::Path(path) = &draw.body else {
@@ -579,6 +598,106 @@ fn from_drawing_refuses_what_cgm_cannot_express() {
             .any(|entry| entry.code == "cgm-lower-transform"),
         "{loss}"
     );
+}
+
+#[test]
+fn a_gradient_fill_answers_the_cgm_lower_fill_loss() {
+    let gradient = Gradient::linear(
+        GradientPoint::new(0.0, 0.0),
+        GradientPoint::new(1.0, 0.0),
+        vec![
+            GradientStop::opaque(0.0, Color::new(255, 0, 0)),
+            GradientStop::opaque(1.0, Color::new(0, 0, 255)),
+        ],
+    );
+    let paint = PathPaint {
+        fill: Some(Fill::gradient(gradient)),
+        ..PathPaint::default()
+    };
+    let drawing = Drawing {
+        canvas: test_canvas(10.0, 10.0),
+        items: vec![draw_item_with(paint, rect_shape())],
+    };
+    let loss = Document::from_drawing(&drawing).expect_err("gradient fill refused");
+    assert!(
+        loss.entries()
+            .iter()
+            .any(|entry| entry.code == "cgm-lower-fill" && entry.detail.contains("gradient")),
+        "{loss}"
+    );
+}
+
+#[test]
+fn a_radial_gradient_fill_answers_the_cgm_lower_fill_loss() {
+    let gradient = Gradient::radial(
+        GradientPoint::new(0.5, 0.5),
+        0.5,
+        vec![
+            GradientStop::opaque(0.0, Color::new(255, 255, 255)),
+            GradientStop::opaque(1.0, Color::new(0, 0, 0)),
+        ],
+    );
+    let paint = PathPaint {
+        fill: Some(Fill::gradient(gradient)),
+        ..PathPaint::default()
+    };
+    let drawing = Drawing {
+        canvas: test_canvas(10.0, 10.0),
+        items: vec![draw_item_with(paint, rect_shape())],
+    };
+    let loss = Document::from_drawing(&drawing).expect_err("radial gradient refused");
+    assert!(
+        loss.entries()
+            .iter()
+            .any(|entry| entry.code == "cgm-lower-fill"),
+        "{loss}"
+    );
+}
+
+#[test]
+fn paint_opacity_is_a_reported_loss() {
+    let mut paint = PathPaint {
+        fill: Some(Fill::solid(Color::new(1, 2, 3)).with_opacity(0.5)),
+        stroke: Some(Stroke::Solid {
+            color: Color::new(0, 0, 0),
+            width: Width::Scaled(1.0),
+            dash: None,
+            cap: None,
+            join: None,
+            opacity: 0.25,
+        }),
+        clip: None,
+        stroke_from_fill: false,
+        opacity: 0.5,
+    };
+    let drawing = Drawing {
+        canvas: test_canvas(10.0, 10.0),
+        items: vec![draw_item_with(paint.clone(), rect_shape())],
+    };
+    let loss = Document::from_drawing(&drawing).expect_err("opacity refused");
+    let opacity_entries = loss
+        .entries()
+        .iter()
+        .filter(|entry| entry.code == "cgm-lower-opacity")
+        .count();
+    assert_eq!(opacity_entries, 3, "{loss}");
+
+    // Opaque paint lowers faithfully with no opacity loss.
+    paint.fill = Some(Fill::solid(Color::new(1, 2, 3)));
+    paint.stroke = Some(Stroke::Solid {
+        color: Color::new(0, 0, 0),
+        width: Width::Scaled(1.0),
+        dash: None,
+        cap: None,
+        join: None,
+        opacity: 1.0,
+    });
+    paint.opacity = 1.0;
+    let drawing = Drawing {
+        canvas: test_canvas(10.0, 10.0),
+        items: vec![draw_item_with(paint, rect_shape())],
+    };
+    assert!(Document::from_drawing(&drawing).is_ok());
 }
 
 #[test]

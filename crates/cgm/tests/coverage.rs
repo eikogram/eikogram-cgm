@@ -311,7 +311,8 @@ fn hatch_interiors_define_a_hatch_pattern_and_reference_it() {
         Some(Fill {
             style: FillStyle::HatchRef {
                 id: "cgm-hatch-2".to_string()
-            }
+            },
+            opacity: 1.0,
         })
     );
 }
@@ -378,7 +379,8 @@ fn pattern_tables_project_to_defined_raster_patterns_and_refs() {
         Some(Fill {
             style: FillStyle::PatternRef {
                 id: format!("cgm-pattern-{}", definition.id)
-            }
+            },
+            opacity: 1.0,
         })
     );
 }
@@ -443,6 +445,7 @@ fn line_representation_tables_resolve_bundle_index_attributes() {
             dash: None,
             cap: None,
             join: None,
+            opacity: 1.0,
         })
     );
 }
