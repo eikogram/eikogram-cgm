@@ -426,6 +426,12 @@ impl<'a> Lowerer<'a> {
                 "a clip reference or stroke-from-fill flag cannot be expressed in CGM",
             );
         }
+        if draw.paint.opacity != ::eikogram::PathPaint::OPAQUE {
+            self.loss.push(
+                "cgm-lower-opacity",
+                "run opacity cannot be carried; the run is painted opaque",
+            );
+        }
         match &draw.body {
             DrawBody::Shape(shape) => self.emit_shape(&shape.kind, &draw.paint),
             DrawBody::Path(path) => {
@@ -546,7 +552,14 @@ impl<'a> Lowerer<'a> {
                 dash,
                 cap,
                 join,
+                opacity,
             }) => {
+                if *opacity != ::eikogram::PathPaint::OPAQUE {
+                    self.loss.push(
+                        "cgm-lower-opacity",
+                        "stroke opacity cannot be carried; the edge is drawn opaque",
+                    );
+                }
                 if dash.is_some() || cap.is_some() || join.is_some() {
                     self.loss.push(
                         "cgm-lower-line-style",
@@ -587,6 +600,12 @@ impl<'a> Lowerer<'a> {
     }
 
     fn emit_area_attrs(&mut self, fill: Option<&Fill>, stroke: Option<(Color, f64)>) {
+        if fill.is_some_and(|fill| fill.opacity != ::eikogram::PathPaint::OPAQUE) {
+            self.loss.push(
+                "cgm-lower-opacity",
+                "fill opacity cannot be carried; the interior is painted opaque",
+            );
+        }
         match fill.map(|fill| &fill.style) {
             Some(FillStyle::Solid { color }) => {
                 self.enum_value(5, 22, 1); // INTERIOR STYLE solid
@@ -597,6 +616,13 @@ impl<'a> Lowerer<'a> {
                 self.loss.push(
                     "cgm-lower-fill",
                     "pattern or hatch references cannot be carried; the interior is left unfilled",
+                );
+                self.enum_value(5, 22, 0);
+            }
+            Some(FillStyle::Gradient(_)) => {
+                self.loss.push(
+                    "cgm-lower-fill",
+                    "a gradient fill cannot be carried; the interior is left unfilled",
                 );
                 self.enum_value(5, 22, 0);
             }
