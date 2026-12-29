@@ -33,6 +33,12 @@ metafile octets in the binary (ISO/IEC 8632-3) or clear-text (ISO/IEC
 neither modifies the document. `eikogram-cgm`'s `webcgm` module and its API
 remain unchanged.
 
+The crate builds against the published `eikogram-cgm` 0.1.1 release (the
+`webcgm` module is identical): the unreleased main of this workspace enables
+the eikogram `gradients` feature, which the published eikogram-svg /
+eikogram-emf / eikogram-cgm / eikogram-postscript crates consumed by the
+`claricle` hub cannot compile with yet.
+
 ## Development
 
 ```sh
