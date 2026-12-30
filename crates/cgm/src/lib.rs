@@ -11,9 +11,14 @@
 //! vocabulary into an `eikogram::Drawing` and lowering a drawing back to a
 //! canonical CGM binary stream. Every projection carries an
 //! `eikogram::LossReport` naming what the drawing model cannot carry.
+//!
+//! The [`conform`] module is the WebCGM 2.1 conformance lens: it validates
+//! a CGM metafile (binary or clear text) against the profile and renders
+//! the findings as an `eikogram::diagnostics` diagnostics-v1 report.
 
 pub mod catalogue;
 pub mod cleartext;
+pub mod conform;
 pub mod eikogram;
 pub mod error;
 pub mod framing;

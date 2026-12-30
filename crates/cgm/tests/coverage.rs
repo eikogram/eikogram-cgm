@@ -312,6 +312,7 @@ fn hatch_interiors_define_a_hatch_pattern_and_reference_it() {
             style: FillStyle::HatchRef {
                 id: "cgm-hatch-2".to_string()
             },
+            #[cfg(feature = "gradients")]
             opacity: 1.0,
         })
     );
@@ -380,6 +381,7 @@ fn pattern_tables_project_to_defined_raster_patterns_and_refs() {
             style: FillStyle::PatternRef {
                 id: format!("cgm-pattern-{}", definition.id)
             },
+            #[cfg(feature = "gradients")]
             opacity: 1.0,
         })
     );
@@ -445,6 +447,7 @@ fn line_representation_tables_resolve_bundle_index_attributes() {
             dash: None,
             cap: None,
             join: None,
+            #[cfg(feature = "gradients")]
             opacity: 1.0,
         })
     );

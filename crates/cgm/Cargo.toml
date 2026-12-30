@@ -1,11 +1,19 @@
 [package]
 name = "eikogram-cgm"
-description = "CGM (ISO/IEC 8632) metafile model: binary-encoding framing, precision machinery, and the Eikogram drawing projection"
+description = "CGM (ISO/IEC 8632) metafile model: binary-encoding framing, precision machinery, the Eikogram drawing projection, and the WebCGM 2.1 conformance lens"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+
+[features]
+default = []
+# The gradient/alpha paint vocabulary of the Eikogram Drawing Model
+# (eikogram/eikogram-svg-ruby#178, #200). Opt-in so consumers that also pin
+# the published eikogram-svg / eikogram-emf crates keep compiling until the
+# coordinated gradients wave.
+gradients = ["eikogram/gradients"]
 
 [dependencies]
 eikogram.workspace = true

@@ -8,9 +8,11 @@ use std::path::{Path, PathBuf};
 
 use eikogram::{
     Arrangement, BaselineMode, Canvas, Color, CoordJoin, DeviceRect, Draw, DrawBody, Drawing, Fill,
-    FromDrawing, Gradient, GradientPoint, GradientStop, Item, PathPaint, Preamble, ShapeDraw,
-    ShapeKind, Stroke, TextAnchor, TextDraw, ToDrawing, Width,
+    FromDrawing, Item, PathPaint, Preamble, ShapeDraw, ShapeKind, Stroke, TextAnchor, TextDraw,
+    ToDrawing, Width,
 };
+#[cfg(feature = "gradients")]
+use eikogram::{Gradient, GradientPoint, GradientStop};
 use eikogram_cgm::eikogram::{document_to_drawing, project};
 use eikogram_cgm::Document;
 
@@ -172,6 +174,7 @@ fn draw_item_with(paint: PathPaint, body: DrawBody) -> Item {
     })
 }
 
+#[cfg(feature = "gradients")]
 fn rect_shape() -> DrawBody {
     DrawBody::Shape(ShapeDraw {
         kind: ShapeKind::Rect {
@@ -223,6 +226,7 @@ fn the_full_fixture_projects_to_the_expected_drawing() {
             dash: None,
             cap: None,
             join: None,
+            #[cfg(feature = "gradients")]
             opacity: 1.0,
         })
     );
@@ -254,6 +258,7 @@ fn the_full_fixture_projects_to_the_expected_drawing() {
             dash: None,
             cap: None,
             join: None,
+            #[cfg(feature = "gradients")]
             opacity: 1.0,
         })
     );
@@ -367,6 +372,7 @@ fn the_full_fixture_projects_to_the_expected_drawing() {
             dash: None,
             cap: None,
             join: None,
+            #[cfg(feature = "gradients")]
             opacity: 1.0,
         })
     );
@@ -454,6 +460,7 @@ fn real_vdc_fractional_geometry_round_trips() {
             dash: None,
             cap: None,
             join: None,
+            #[cfg(feature = "gradients")]
             opacity: 1.0,
         })
     );
@@ -600,6 +607,7 @@ fn from_drawing_refuses_what_cgm_cannot_express() {
     );
 }
 
+#[cfg(feature = "gradients")]
 #[test]
 fn a_gradient_fill_answers_the_cgm_lower_fill_loss() {
     let gradient = Gradient::linear(
@@ -627,6 +635,7 @@ fn a_gradient_fill_answers_the_cgm_lower_fill_loss() {
     );
 }
 
+#[cfg(feature = "gradients")]
 #[test]
 fn a_radial_gradient_fill_answers_the_cgm_lower_fill_loss() {
     let gradient = Gradient::radial(
@@ -654,6 +663,7 @@ fn a_radial_gradient_fill_answers_the_cgm_lower_fill_loss() {
     );
 }
 
+#[cfg(feature = "gradients")]
 #[test]
 fn paint_opacity_is_a_reported_loss() {
     let mut paint = PathPaint {
@@ -690,6 +700,7 @@ fn paint_opacity_is_a_reported_loss() {
         dash: None,
         cap: None,
         join: None,
+        #[cfg(feature = "gradients")]
         opacity: 1.0,
     });
     paint.opacity = 1.0;

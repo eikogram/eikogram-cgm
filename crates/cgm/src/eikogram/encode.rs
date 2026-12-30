@@ -426,6 +426,7 @@ impl<'a> Lowerer<'a> {
                 "a clip reference or stroke-from-fill flag cannot be expressed in CGM",
             );
         }
+        #[cfg(feature = "gradients")]
         if draw.paint.opacity != ::eikogram::PathPaint::OPAQUE {
             self.loss.push(
                 "cgm-lower-opacity",
@@ -552,8 +553,10 @@ impl<'a> Lowerer<'a> {
                 dash,
                 cap,
                 join,
+                #[cfg(feature = "gradients")]
                 opacity,
             }) => {
+                #[cfg(feature = "gradients")]
                 if *opacity != ::eikogram::PathPaint::OPAQUE {
                     self.loss.push(
                         "cgm-lower-opacity",
@@ -600,6 +603,7 @@ impl<'a> Lowerer<'a> {
     }
 
     fn emit_area_attrs(&mut self, fill: Option<&Fill>, stroke: Option<(Color, f64)>) {
+        #[cfg(feature = "gradients")]
         if fill.is_some_and(|fill| fill.opacity != ::eikogram::PathPaint::OPAQUE) {
             self.loss.push(
                 "cgm-lower-opacity",
@@ -619,6 +623,7 @@ impl<'a> Lowerer<'a> {
                 );
                 self.enum_value(5, 22, 0);
             }
+            #[cfg(feature = "gradients")]
             Some(FillStyle::Gradient(_)) => {
                 self.loss.push(
                     "cgm-lower-fill",

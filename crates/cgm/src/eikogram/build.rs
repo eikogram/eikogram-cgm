@@ -140,6 +140,7 @@ impl Builder {
             dash: None,
             cap: None,
             join: None,
+            #[cfg(feature = "gradients")]
             opacity: 1.0,
         }
     }
@@ -165,6 +166,7 @@ impl Builder {
             dash: None,
             cap: None,
             join: None,
+            #[cfg(feature = "gradients")]
             opacity: 1.0,
         })
     }
@@ -210,6 +212,7 @@ impl Builder {
         }
         Fill {
             style: FillStyle::HatchRef { id },
+            #[cfg(feature = "gradients")]
             opacity: 1.0,
         }
     }
@@ -280,6 +283,7 @@ impl Builder {
         }
         Fill {
             style: FillStyle::PatternRef { id },
+            #[cfg(feature = "gradients")]
             opacity: 1.0,
         }
     }
@@ -290,6 +294,7 @@ impl Builder {
             stroke: Some(self.line_stroke(style)),
             clip: None,
             stroke_from_fill: false,
+            #[cfg(feature = "gradients")]
             opacity: 1.0,
         }
     }
@@ -302,6 +307,7 @@ impl Builder {
             stroke,
             clip: None,
             stroke_from_fill: false,
+            #[cfg(feature = "gradients")]
             opacity: 1.0,
         }
     }
@@ -525,6 +531,7 @@ impl Builder {
                         stroke,
                         clip: None,
                         stroke_from_fill: false,
+                        #[cfg(feature = "gradients")]
                         opacity: 1.0,
                     };
                     let geometry = polygon_geometry(&polygon.points, self.xmin, self.ymax);
@@ -867,6 +874,7 @@ impl Builder {
                                     stroke: None,
                                     clip: None,
                                     stroke_from_fill: false,
+                                    #[cfg(feature = "gradients")]
                                     opacity: 1.0,
                                 },
                                 Arrangement::RegionFillFirst,
@@ -879,6 +887,7 @@ impl Builder {
                                 dash: None,
                                 cap: None,
                                 join: None,
+                                #[cfg(feature = "gradients")]
                                 opacity: 1.0,
                             };
                             self.items.push(shape_item(
@@ -893,6 +902,7 @@ impl Builder {
                                     stroke: Some(stroke),
                                     clip: None,
                                     stroke_from_fill: false,
+                                    #[cfg(feature = "gradients")]
                                     opacity: 1.0,
                                 },
                                 Arrangement::RegionFillFirst,
@@ -928,6 +938,7 @@ impl Builder {
                                 dash: None,
                                 cap: None,
                                 join: None,
+                                #[cfg(feature = "gradients")]
                                 opacity: 1.0,
                             };
                             let paint = PathPaint {
@@ -935,6 +946,7 @@ impl Builder {
                                 stroke: Some(stroke),
                                 clip: None,
                                 stroke_from_fill: false,
+                                #[cfg(feature = "gradients")]
                                 opacity: 1.0,
                             };
                             self.items.push(path_item(
