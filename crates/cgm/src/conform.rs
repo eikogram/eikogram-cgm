@@ -1,9 +1,9 @@
-//! # eikogram-cgm-conform — the CGM conformance lens
+//! # conform — the CGM conformance lens
 //!
-//! The standalone conformance lens for CGM (claricle/claricle#172): it runs
-//! the WebCGM 2.1 profile over a CGM metafile and renders the findings as
-//! a claricle/lens_core diagnostics-v1 [`Report`], the same model the Ruby
-//! `eikogram-cgm-conform` gem returns.
+//! The conformance lens for CGM runs the WebCGM 2.1 profile over a CGM
+//! metafile and renders the findings as a diagnostics-v1 [`Report`]
+//! (`eikogram::diagnostics`), the same model the Ruby `eikogram-cgm-conform`
+//! gem returns.
 //!
 //! The lens is a read-only view over the document: it accepts the metafile
 //! octets (binary or clear text) or a parsed [`Document`] and never
@@ -18,20 +18,26 @@
 //! `webcgm.missing_profile_id`), the code and byte offset in `context`, a
 //! binary location at the offending element's byte offset, and the W3C
 //! WebCGM 2.1 citation.
+//!
+//! ```ignore
+//! let report = eikogram_cgm::conform::validate(&cgm_bytes, None)?;
+//! assert_eq!(report.profile.id, "webcgm-2.1");
+//! for diagnostic in report.diagnostics() {
+//!     println!("{} {}: {}", diagnostic.severity, diagnostic.requirement_id, diagnostic.message);
+//! }
+//! ```
 
 use std::fmt;
 
-use eikogram_cgm::webcgm;
-use eikogram_cgm::Document;
-use lens_core::{
+use eikogram::diagnostics::{
     BinaryLocation, Citation, Diagnostic, Location, Producer, Profile, Report, Severity,
 };
 
-/// The producer name reported by this lens.
-pub const PRODUCER_NAME: &str = "eikogram-cgm-conform";
+use crate::webcgm;
+use crate::Document;
 
-/// The lens crate version, reported as the producer version.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The producer name reported by this lens.
+pub const PRODUCER_NAME: &str = "eikogram-cgm";
 
 /// The profile argument name (`webcgm21`).
 pub const PROFILE_NAME: &str = "webcgm21";
@@ -136,7 +142,7 @@ pub fn validate_document(document: &Document) -> Report {
         })
         .collect();
     Report::new(
-        Producer::new(PRODUCER_NAME, VERSION),
+        Producer::new(PRODUCER_NAME, env!("CARGO_PKG_VERSION")),
         Profile::new(PROFILE_ID, citations),
         diagnostics,
     )

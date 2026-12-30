@@ -1,9 +1,9 @@
 //! The CGM conformance lens: diagnostics-v1 reports over the WebCGM 2.1
 //! profile of the eikogram-cgm model.
 
+use eikogram::diagnostics::{Location, Report, Severity};
+use eikogram_cgm::conform::{validate, validate_document, Error, PROFILE_ID};
 use eikogram_cgm::Document;
-use eikogram_cgm_conform::{validate, validate_document, Error, PROFILE_ID};
-use lens_core::{Location, Report, Severity};
 
 fn short(class: u8, id: u8, params: &[u8]) -> Vec<u8> {
     if params.len() > 30 {
@@ -125,7 +125,7 @@ fn conformant_webcgm_produces_a_valid_diagnostics_v1_report() {
     let report = validate(&valid_webcgm(), None).expect("lens runs");
     assert!(report.is_valid(), "{report:?}");
     assert!(report.diagnostics().is_empty(), "{report:?}");
-    assert_eq!(report.producer.name, "eikogram-cgm-conform");
+    assert_eq!(report.producer.name, "eikogram-cgm");
     assert_eq!(report.producer.version, env!("CARGO_PKG_VERSION"));
     assert_eq!(report.profile.id, PROFILE_ID);
     assert_eq!(report.profile.id, "webcgm-2.1");
@@ -185,7 +185,7 @@ fn report_json_has_the_diagnostics_v1_shape_and_round_trips() {
     assert!(json.ends_with("}\n"), "{json}");
     let value: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
     assert_eq!(value["schema_version"], 1);
-    assert_eq!(value["producer"]["name"], "eikogram-cgm-conform");
+    assert_eq!(value["producer"]["name"], "eikogram-cgm");
     assert_eq!(value["profile"]["id"], "webcgm-2.1");
     assert_eq!(value["valid"], false);
     assert_eq!(value["summary"]["warnings"], 0);

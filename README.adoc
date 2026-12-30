@@ -48,6 +48,13 @@ The crate mirrors the eikogram/eikogram-cgm-ruby gem's work in the eikogram-cgm 
   character coding, the metafile description keywords (`ProfileId`,
   `ProfileEd`, `ColourClass`), non-zero VDC extents and clip rectangles,
   precision values, and font/character-set lists for graphical text.
+- Runs the WebCGM 2.1 conformance lens (`conform` module, folded into
+  this crate from the former `eikogram-cgm-conform` crate):
+  `conform::validate` accepts the metafile octets (binary or clear text)
+  and `conform::validate_document` a parsed `Document`, rendering the
+  findings as a diagnostics-v1 report from the super-model's
+  `eikogram::diagnostics` model — the same report the Ruby
+  `eikogram-cgm-conform` gem returns.
 - Projects the wider CGM drawing vocabulary into the Eikogram Drawing
   Model: `POLYMARKER` markers, direct `CELL ARRAY` rasters as PNG-backed
   images, hatch interiors (a hatch pattern definition plus a fill
@@ -72,3 +79,46 @@ The crate mirrors the eikogram/eikogram-cgm-ruby gem's work in the eikogram-cgm 
 - The lowering refuses transforms, rounded rectangles, embedded rasters,
   clip definitions/from-path clips, dash/cap/join decoration, and text
   decorations that CGM cannot express.
+
+## Conformance lens
+
+The `conform` module runs the WebCGM 2.1 profile over a CGM metafile and
+renders the findings as a diagnostics-v1 report from
+`eikogram::diagnostics`:
+
+```rust
+let report = eikogram_cgm::conform::validate(&cgm_bytes, None)?;
+assert_eq!(report.profile.id, "webcgm-2.1");
+for diagnostic in report.diagnostics() {
+    println!(
+        "{} {}: {}",
+        diagnostic.severity, diagnostic.requirement_id, diagnostic.message
+    );
+}
+```
+
+The lens defines one profile, `webcgm-2.1` (argument name `webcgm21`, the
+only profile and the default; `None`, `webcgm21` and `webcgm-2.1` are all
+accepted). Each diagnostic carries:
+
+- `kind`: the snake-case WebCGM diagnostic code (`missing_profile_id`), as
+  in the Ruby lens;
+- `requirement_id`: `webcgm.<code>` (`webcgm.missing_profile_id`);
+- `context`: `code` and `offset`;
+- `location`: a binary location at the offending element's byte offset;
+- `citations`: the W3C WebCGM 2.1 Recommendation
+  (`https://www.w3.org/TR/WebCGM21/`).
+
+The lens is a read-only view over the document: `validate` accepts the
+metafile octets in the binary (ISO/IEC 8632-3) or clear-text (ISO/IEC
+8632-4) encoding, `validate_document` a parsed `eikogram_cgm::Document`;
+neither modifies the document. The `webcgm` module and its API remain
+unchanged.
+
+## Features
+
+- `gradients` (opt-in, off by default): enables the gradient/alpha paint
+  vocabulary of the Eikogram Drawing Model (`eikogram/gradients`). It is
+  reported as `cgm-lower-fill` / `cgm-lower-opacity` losses on lowering;
+  kept opt-in until the coordinated gradients wave across the consumer
+  crates (`eikogram-svg`, `eikogram-emf`).
