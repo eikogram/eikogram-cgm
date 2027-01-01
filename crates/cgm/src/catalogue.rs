@@ -851,6 +851,13 @@ pub const INVENTORY: &[ElementSpec] = &[
         vocabulary: Some(Vocabulary::OnOff),
     },
     ElementSpec {
+        class: 5,
+        id: 34,
+        name: "COLOUR TABLE",
+        kind: DecodeKind::Raw,
+        vocabulary: None,
+    },
+    ElementSpec {
         class: 6,
         id: 1,
         name: "ESCAPE",

@@ -13,13 +13,14 @@ use std::f64::consts::PI;
 
 use ::eikogram::{
     Arrangement, BaselineMode, Canvas, Color, CoordJoin, DeviceRect, Draw, DrawBody, Drawing, Fill,
-    FillStyle, HatchPatternDef, HatchStyle, ImageArrangement, ImageDraw, Item, LossReport,
+    FillStyle, HatchPatternDef, HatchStyle, ImageArrangement, ImageDraw, Item, LossReport, Matrix,
     PathDraw, PathGeometry, PathPaint, PathProgram, Preamble, Raster, RasterFormat,
     RasterPatternDef, Segment, ShapeDraw, ShapeKind, Stroke, TextAnchor, TextDraw, Width,
 };
 
 use super::decode::{
-    CloseType, Decoded, Extent, Ink, PatternTable, Point, RawOp, SizeMode, SizeValue, Style,
+    CloseType, ColourEntry, ColourTable, Decoded, Extent, Ink, PatternTable, Point, RawOp,
+    SizeMode, SizeValue, Style,
 };
 
 /// The built drawing plus the losses recorded while building it.
@@ -79,7 +80,7 @@ struct Builder {
 }
 
 impl Builder {
-    fn colour(&mut self, ink: Ink, what: &str) -> Color {
+    fn colour(&mut self, ink: Ink, table: &ColourTable, what: &str) -> Color {
         match ink {
             Ink::Rgb { color, lossy } => {
                 if lossy {
@@ -90,17 +91,84 @@ impl Builder {
                 }
                 color
             }
-            Ink::Indexed(index) => {
-                self.loss.push(
-                    "cgm-indexed-colour",
-                    format!(
-                        "{what} uses colour index {index}; the drawing model carries RGB colours only"
-                    ),
-                );
-                let grey = (index & 0xFF) as u8;
-                Color::new(grey, grey, grey)
+            Ink::Indexed(index) => match table.get(&index) {
+                Some(ColourEntry { color, lossy }) => {
+                    if *lossy {
+                        self.loss.push(
+                            "cgm-colour-precision",
+                            format!(
+                                "{what} colour index {index} is quantised to 8-bit sRGB by its COLOUR TABLE entry"
+                            ),
+                        );
+                    }
+                    *color
+                }
+                None => {
+                    self.loss.push(
+                        "cgm-indexed-colour",
+                        format!(
+                            "{what} uses colour index {index}; the COLOUR TABLE does not define it, so the drawing model carries a grey fallback"
+                        ),
+                    );
+                    let grey = (index & 0xFF) as u8;
+                    Color::new(grey, grey, grey)
+                }
+            },
+        }
+    }
+
+    /// Resolves the cells of a CELL ARRAY or PATTERN TABLE to 8-bit sRGB.
+    /// Returns `None` (after recording the loss) when a cell references a
+    /// colour index the COLOUR TABLE does not define.
+    fn cell_pixels(
+        &mut self,
+        cells: &[Ink],
+        table: &ColourTable,
+        what: &str,
+    ) -> Option<(Vec<[u8; 3]>, bool)> {
+        let mut pixels = Vec::with_capacity(cells.len());
+        let mut lossy = false;
+        let mut unresolved: Vec<i64> = Vec::new();
+        for ink in cells {
+            match *ink {
+                Ink::Rgb { color, lossy: l } => {
+                    lossy |= l;
+                    pixels.push([color.red, color.green, color.blue]);
+                }
+                Ink::Indexed(index) => match table.get(&index) {
+                    Some(entry) => {
+                        lossy |= entry.lossy;
+                        pixels.push([entry.color.red, entry.color.green, entry.color.blue]);
+                    }
+                    None => {
+                        if !unresolved.contains(&index) {
+                            unresolved.push(index);
+                        }
+                        pixels.push([0, 0, 0]);
+                    }
+                },
             }
         }
+        if unresolved.is_empty() {
+            return Some((pixels, lossy));
+        }
+        let listed = unresolved
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let label = if unresolved.len() == 1 {
+            "colour index"
+        } else {
+            "colour indices"
+        };
+        self.loss.push(
+            "cgm-indexed-colour",
+            format!(
+                "{what} references {label} {listed} that the COLOUR TABLE does not define; the raster is dropped"
+            ),
+        );
+        None
     }
 
     fn width_value(&mut self, size: SizeValue, what: &str) -> f64 {
@@ -132,7 +200,11 @@ impl Builder {
                 ),
             );
         }
-        let color = self.colour(style.line_colour, "LINE COLOUR");
+        let color = self.colour(
+            style.line_colour,
+            style.colour_table.as_ref(),
+            "LINE COLOUR",
+        );
         let width = self.width_value(style.line_width, "LINE WIDTH");
         Stroke::Solid {
             color,
@@ -158,7 +230,11 @@ impl Builder {
                 ),
             );
         }
-        let color = self.colour(style.edge_colour, "EDGE COLOUR");
+        let color = self.colour(
+            style.edge_colour,
+            style.colour_table.as_ref(),
+            "EDGE COLOUR",
+        );
         let width = self.width_value(style.edge_width, "EDGE WIDTH");
         Some(Stroke::Solid {
             color,
@@ -174,7 +250,11 @@ impl Builder {
     fn area_fill(&mut self, style: &Style) -> Fill {
         match style.interior_style {
             0 | 4 => Fill::none(),
-            1 => Fill::solid(self.colour(style.fill_colour, "FILL COLOUR")),
+            1 => Fill::solid(self.colour(
+                style.fill_colour,
+                style.colour_table.as_ref(),
+                "FILL COLOUR",
+            )),
             2 => self.pattern_fill(style),
             3 => self.hatch_fill(style),
             other => {
@@ -200,7 +280,11 @@ impl Builder {
             );
             return Fill::none();
         };
-        let colour = self.colour(style.fill_colour, "FILL COLOUR");
+        let colour = self.colour(
+            style.fill_colour,
+            style.colour_table.as_ref(),
+            "FILL COLOUR",
+        );
         let id = format!("cgm-hatch-{}", style.hatch_index);
         if self.emitted_hatches.insert(style.hatch_index) {
             self.items.push(Item::DefineHatchPattern(HatchPatternDef {
@@ -240,31 +324,17 @@ impl Builder {
             );
             return Fill::none();
         }
-        let mut pixels = Vec::with_capacity(table.cells.len());
-        let mut lossy = false;
-        let mut indexed = false;
-        for ink in &table.cells {
-            match ink {
-                Ink::Rgb { color, lossy: l } => {
-                    lossy |= *l;
-                    pixels.push([color.red, color.green, color.blue]);
-                }
-                Ink::Indexed(_) => indexed = true,
-            }
-        }
-        if indexed {
-            self.loss.push(
-                "cgm-indexed-colour",
-                format!(
-                    "PATTERN TABLE {index} uses indexed colours; the drawing model carries RGB colours only, so the interior is left unfilled"
-                ),
-            );
+        let Some((pixels, lossy)) = self.cell_pixels(
+            &table.cells,
+            style.colour_table.as_ref(),
+            &format!("PATTERN TABLE {index}"),
+        ) else {
             return Fill::none();
-        }
+        };
         if lossy {
             self.loss.push(
                 "cgm-colour-precision",
-                format!("PATTERN TABLE {index} direct colours are quantised to 8-bit sRGB"),
+                format!("PATTERN TABLE {index} colours are quantised to 8-bit sRGB"),
             );
         }
         let raster_id = u32::try_from(index).unwrap_or(0);
@@ -856,7 +926,11 @@ impl Builder {
                     );
                     return;
                 }
-                let color = self.colour(style.marker_colour, "MARKER COLOUR");
+                let color = self.colour(
+                    style.marker_colour,
+                    style.colour_table.as_ref(),
+                    "MARKER COLOUR",
+                );
                 for point in points {
                     let (cx, cy) = map_point(point, self.xmin, self.ymax);
                     let radius = size / 2.0;
@@ -968,6 +1042,7 @@ impl Builder {
                 nx,
                 ny,
                 cells,
+                colour_table,
             } => {
                 if nx == 0 || ny == 0 || cells.len() != nx.saturating_mul(ny) {
                     self.loss.push(
@@ -976,29 +1051,15 @@ impl Builder {
                     );
                     return;
                 }
-                let mut pixels = Vec::with_capacity(cells.len());
-                let mut lossy = false;
-                let mut indexed = false;
-                for ink in &cells {
-                    match ink {
-                        Ink::Rgb { color, lossy: l } => {
-                            lossy |= *l;
-                            pixels.push([color.red, color.green, color.blue]);
-                        }
-                        Ink::Indexed(_) => indexed = true,
-                    }
-                }
-                if indexed {
-                    self.loss.push(
-                        "cgm-indexed-colour",
-                        "CELL ARRAY uses indexed colours; the drawing model carries RGB colours only, so the raster is dropped",
-                    );
+                let Some((pixels, lossy)) =
+                    self.cell_pixels(&cells, colour_table.as_ref(), "CELL ARRAY")
+                else {
                     return;
-                }
+                };
                 if lossy {
                     self.loss.push(
                         "cgm-colour-precision",
-                        "CELL ARRAY direct colours are quantised to 8-bit sRGB",
+                        "CELL ARRAY colours are quantised to 8-bit sRGB",
                     );
                 }
                 let po = map_point(p, self.xmin, self.ymax);
@@ -1008,64 +1069,111 @@ impl Builder {
                 let row_vec = (ro.0 - po.0, ro.1 - po.1);
                 let scale = self.width.max(self.height).max(1.0);
                 let eps = 1e-9 * scale;
-                if column_vec.1.abs() > eps
-                    || row_vec.0.abs() > eps
-                    || column_vec.0.abs() <= eps
-                    || row_vec.1.abs() <= eps
-                {
-                    self.loss.push(
-                        "cgm-cell-array",
-                        "CELL ARRAY is rotated or skewed; the drawing model carries axis-aligned rasters only, so the raster is dropped",
-                    );
-                    return;
-                }
-                let flip_columns = column_vec.0 < 0.0;
-                let flip_rows = row_vec.1 < 0.0;
-                let mut oriented = pixels;
-                if flip_columns {
-                    for row in oriented.chunks_mut(nx) {
-                        row.reverse();
+                let axis_aligned = column_vec.1.abs() <= eps && row_vec.0.abs() <= eps;
+                if axis_aligned {
+                    if column_vec.0.abs() <= eps || row_vec.1.abs() <= eps {
+                        self.loss.push(
+                            "cgm-cell-array",
+                            "CELL ARRAY has a zero or non-finite extent; the raster is dropped",
+                        );
+                        return;
                     }
-                }
-                if flip_rows {
-                    let mut flipped = Vec::with_capacity(oriented.len());
-                    for row in (0..ny).rev() {
-                        flipped.extend_from_slice(&oriented[row * nx..(row + 1) * nx]);
+                    let flip_columns = column_vec.0 < 0.0;
+                    let flip_rows = row_vec.1 < 0.0;
+                    let mut oriented = pixels;
+                    if flip_columns {
+                        for row in oriented.chunks_mut(nx) {
+                            row.reverse();
+                        }
                     }
-                    oriented = flipped;
-                }
-                let corners_x = [po.0, qo.0, ro.0, qo.0 + ro.0 - po.0];
-                let corners_y = [po.1, qo.1, ro.1, qo.1 + ro.1 - po.1];
-                let xmin = corners_x.iter().copied().fold(f64::INFINITY, f64::min);
-                let xmax = corners_x.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                let ymin = corners_y.iter().copied().fold(f64::INFINITY, f64::min);
-                let ymax = corners_y.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                let width = xmax - xmin;
-                let height = ymax - ymin;
-                if width <= 0.0 || height <= 0.0 || !width.is_finite() || !height.is_finite() {
-                    self.loss.push(
-                        "cgm-cell-array",
-                        "CELL ARRAY has a zero or non-finite extent; the raster is dropped",
-                    );
-                    return;
-                }
-                let payload = crate::png::encode_rgb(nx as u32, ny as u32, &oriented);
-                self.items.push(draw_item(
-                    PathPaint::default(),
-                    Arrangement::RegionFillFirst,
-                    DrawBody::Image(ImageDraw {
-                        raster: Raster {
-                            format: RasterFormat::Png,
-                            payload,
+                    if flip_rows {
+                        let mut flipped = Vec::with_capacity(oriented.len());
+                        for row in (0..ny).rev() {
+                            flipped.extend_from_slice(&oriented[row * nx..(row + 1) * nx]);
+                        }
+                        oriented = flipped;
+                    }
+                    let corners_x = [po.0, qo.0, ro.0, qo.0 + ro.0 - po.0];
+                    let corners_y = [po.1, qo.1, ro.1, qo.1 + ro.1 - po.1];
+                    let xmin = corners_x.iter().copied().fold(f64::INFINITY, f64::min);
+                    let xmax = corners_x.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    let ymin = corners_y.iter().copied().fold(f64::INFINITY, f64::min);
+                    let ymax = corners_y.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    let width = xmax - xmin;
+                    let height = ymax - ymin;
+                    if width <= 0.0 || height <= 0.0 || !width.is_finite() || !height.is_finite() {
+                        self.loss.push(
+                            "cgm-cell-array",
+                            "CELL ARRAY has a zero or non-finite extent; the raster is dropped",
+                        );
+                        return;
+                    }
+                    let payload = crate::png::encode_rgb(nx as u32, ny as u32, &oriented);
+                    self.items.push(draw_item(
+                        PathPaint::default(),
+                        Arrangement::RegionFillFirst,
+                        DrawBody::Image(ImageDraw {
+                            raster: Raster {
+                                format: RasterFormat::Png,
+                                payload,
+                            },
+                            arrangement: ImageArrangement::Placed {
+                                x: xmin,
+                                y: ymin,
+                                width,
+                                height,
+                            },
+                        }),
+                    ));
+                } else {
+                    // A rotated or skewed CELL ARRAY: place the image on the
+                    // unit square and carry the parallelogram in a group
+                    // transform. The Eikogram matrix is the row-vector form
+                    // `x' = m11*x + m21*y + dx`, `y' = m12*x + m22*y + dy`, so
+                    // the column vector q-p is (m11, m12) and the row vector
+                    // r-p is (m21, m22), with p as the translation.
+                    let finite = [po.0, po.1, column_vec.0, column_vec.1, row_vec.0, row_vec.1]
+                        .into_iter()
+                        .all(f64::is_finite);
+                    let area = column_vec.0 * row_vec.1 - column_vec.1 * row_vec.0;
+                    let area_scale =
+                        (column_vec.0.hypot(column_vec.1) * row_vec.0.hypot(row_vec.1)).max(1.0);
+                    if !finite || !area.is_finite() || area.abs() <= 1e-12 * area_scale {
+                        self.loss.push(
+                            "cgm-cell-array",
+                            "CELL ARRAY's parallelogram is degenerate or not finite; the raster is dropped",
+                        );
+                        return;
+                    }
+                    let payload = crate::png::encode_rgb(nx as u32, ny as u32, &pixels);
+                    self.items.push(Item::GroupOpen {
+                        transform: Matrix {
+                            m11: column_vec.0,
+                            m12: column_vec.1,
+                            m21: row_vec.0,
+                            m22: row_vec.1,
+                            dx: po.0,
+                            dy: po.1,
                         },
-                        arrangement: ImageArrangement::Placed {
-                            x: xmin,
-                            y: ymin,
-                            width,
-                            height,
-                        },
-                    }),
-                ));
+                    });
+                    self.items.push(draw_item(
+                        PathPaint::default(),
+                        Arrangement::RegionFillFirst,
+                        DrawBody::Image(ImageDraw {
+                            raster: Raster {
+                                format: RasterFormat::Png,
+                                payload,
+                            },
+                            arrangement: ImageArrangement::Placed {
+                                x: 0.0,
+                                y: 0.0,
+                                width: 1.0,
+                                height: 1.0,
+                            },
+                        }),
+                    ));
+                    self.items.push(Item::GroupClose);
+                }
             }
             RawOp::Text {
                 position,
@@ -1083,7 +1191,11 @@ impl Builder {
                     );
                 }
                 let (x, y) = map_point(position, self.xmin, self.ymax);
-                let color = self.colour(style.text_colour, "TEXT COLOUR");
+                let color = self.colour(
+                    style.text_colour,
+                    style.colour_table.as_ref(),
+                    "TEXT COLOUR",
+                );
                 let font_height = match style.character_height {
                     Some(height) => {
                         if height < 0.0 {

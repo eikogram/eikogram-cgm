@@ -4,6 +4,21 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- The eikogram projection carries rotated and skewed `CELL ARRAY` rasters as
+  PNG-backed images on the unit square wrapped in an `Item::GroupOpen`
+  transform (the parallelogram's origin, column and row vectors, in the
+  Eikogram row-vector matrix convention); degenerate parallelograms are
+  reported as `cgm-cell-array` losses.
+- `COLOUR TABLE` decoding resolves indexed colours to RGB through the table in
+  force when each primitive, `CELL ARRAY` or `PATTERN TABLE` fill is drawn,
+  including clear-text `COLRTABLE`. Undefined indices still report
+  `cgm-indexed-colour`; `GENERALIZED DRAWING PRIMITIVE` remains a reported
+  loss.
+
 ## [0.1.2]
 
 ### Added

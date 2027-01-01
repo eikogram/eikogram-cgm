@@ -156,6 +156,7 @@ pub fn lookup(name: &str) -> Option<ElementName> {
         "EDGEWIDTH" => make(5, 28),
         "EDGECOLR" | "EDGECOLOUR" | "EDGECOLOR" => make(5, 29),
         "EDGEVIS" | "EDGEVISIBILITY" => make(5, 30),
+        "COLRTABLE" | "COLOURTABLE" | "COLORTABLE" | "COLRTAB" => make(5, 34),
 
         "ESCAPE" => make(6, 1),
         "MESSAGE" => make(7, 1),
@@ -281,6 +282,7 @@ pub fn canonical_name(class: u8, id: u8) -> Option<&'static str> {
         (5, 28) => "EDGEWIDTH",
         (5, 29) => "EDGECOLR",
         (5, 30) => "EDGEVIS",
+        (5, 34) => "COLRTABLE",
         (6, 1) => "ESCAPE",
         (7, 1) => "MESSAGE",
         (7, 2) => "APPLDATA",

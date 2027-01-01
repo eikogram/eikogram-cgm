@@ -33,8 +33,8 @@ The crate mirrors the eikogram/eikogram-cgm-ruby gem's work in the eikogram-cgm 
   format-neutral `eikogram::Drawing`; the VDC extent becomes the canvas.
   Lowering emits a canonical CGM binary stream that projects back to the
   same drawing. Every projection carries an `eikogram::LossReport`: CGM
-  drawing content the drawing model cannot carry (indexed colours,
-  unsupported interior styles or primitives, …) is reported loudly.
+  drawing content the drawing model cannot carry (unsupported interior
+  styles or primitives, undefined colour indices, …) is reported loudly.
 - Reads the clear-text encoding of ISO/IEC 8632-4 into the same element
   model (`Document::parse_cleartext`, `Encoding::ClearText`): element
   mnemonics, apostrophe/double-quote strings with doubled delimiters,
@@ -56,13 +56,16 @@ The crate mirrors the eikogram/eikogram-cgm-ruby gem's work in the eikogram-cgm 
   `eikogram::diagnostics` model — the same report the Ruby
   `eikogram-cgm-conform` gem returns.
 - Projects the wider CGM drawing vocabulary into the Eikogram Drawing
-  Model: `POLYMARKER` markers, direct `CELL ARRAY` rasters as PNG-backed
-  images, hatch interiors (a hatch pattern definition plus a fill
-  reference), `PATTERN TABLE` raster patterns, and representation tables
-  resolving bundle-index attributes; the clear-text and binary encodings
-  project to the same drawing. Content the drawing model cannot carry is
-  reported in the `LossReport` (generalized drawing primitives, rotated or
-  indexed cell arrays, unknown hatch indices, missing pattern tables, ...).
+  Model: `POLYMARKER` markers, `CELL ARRAY` rasters as PNG-backed images
+  (rotated or skewed arrays carried by an `Item::GroupOpen` transform over
+  the parallelogram), indexed colours resolved through `COLOUR TABLE`
+  entries for primitives and cell arrays, hatch interiors (a hatch pattern
+  definition plus a fill reference), `PATTERN TABLE` raster patterns, and
+  representation tables resolving bundle-index attributes; the clear-text
+  and binary encodings project to the same drawing. Content the drawing
+  model cannot carry is reported in the `LossReport` (generalized drawing
+  primitives, degenerate cell arrays, undefined colour indices, unknown
+  hatch indices, missing pattern tables, ...).
 - Round-trips all valid fixtures of the shared cgm-testsuite corpus through
   the projection.
 - Rejects malformed structure with typed errors that name the cause and the
@@ -74,8 +77,8 @@ The crate mirrors the eikogram/eikogram-cgm-ruby gem's work in the eikogram-cgm 
   interchange, and consumers produce SVG from the drawing.
 - Drawing content with no eikogram counterpart is refused with a
   `LossReport` rather than approximated: `GENERALIZED DRAWING PRIMITIVE`,
-  rotated and indexed `CELL ARRAY` rasters, and the picture-representation
-  tables.
+  undefined colour indices, degenerate `CELL ARRAY` parallelograms, and the
+  picture-representation tables.
 - The lowering refuses transforms, rounded rectangles, embedded rasters,
   clip definitions/from-path clips, dash/cap/join decoration, and text
   decorations that CGM cannot express.

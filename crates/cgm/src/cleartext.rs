@@ -1673,6 +1673,7 @@ fn parse_raw(
             let (cv, offset) = cursor.real("continuous vertical alignment")?;
             push_real(out, cv, state.real, offset, "continuous vertical alignment")?;
         }
+        (5, 34) => parse_colour_table(cursor, state, out)?,
         _ => parse_raw_fallback(cursor, out)?,
     }
     Ok(())
@@ -1865,6 +1866,61 @@ fn parse_pattern_table(
     Ok(())
 }
 
+fn parse_colour_table(
+    cursor: &mut ParamCursor,
+    state: &CodecState,
+    out: &mut Vec<u8>,
+) -> Result<(), ClearTextError> {
+    let (start, offset) = parse_uint(cursor, state.colour_index_bits, "colour table start index")?;
+    push_unsigned(
+        out,
+        u128::from(start),
+        state.colour_index_bits,
+        offset,
+        "colour table start index",
+    )?;
+    let mut colours = 0usize;
+    while !cursor.is_empty() {
+        let parenthesized = cursor
+            .peek()
+            .is_some_and(|token| matches!(token.kind, TokenKind::LParen));
+        if parenthesized {
+            cursor.next("colour table colour")?;
+        }
+        for _ in 0..3 {
+            let (value, component_offset) =
+                parse_uint(cursor, state.colour_bits, "colour table colour component")?;
+            push_unsigned(
+                out,
+                u128::from(value),
+                state.colour_bits,
+                component_offset,
+                "colour table colour component",
+            )?;
+        }
+        if parenthesized {
+            match cursor.next("colour table colour") {
+                Ok(token) if matches!(token.kind, TokenKind::RParen) => {}
+                Ok(token) => {
+                    return Err(cursor.wrong(
+                        token.offset,
+                        "a parenthesized COLOUR TABLE colour holds exactly three components",
+                    ))
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        colours += 1;
+    }
+    if colours == 0 {
+        return Err(ClearTextError::ValueOutOfRange {
+            offset,
+            detail: "COLOUR TABLE requires at least one colour".to_string(),
+        });
+    }
+    Ok(())
+}
+
 fn parse_raw_fallback(cursor: &mut ParamCursor, out: &mut Vec<u8>) -> Result<(), ClearTextError> {
     if cursor.is_empty() {
         return Ok(());
@@ -2020,7 +2076,7 @@ fn format_real(value: f64) -> Vec<u8> {
         return b"0".to_vec();
     }
     let abs = value.abs();
-    if abs < 1e-6 || abs >= 1e16 {
+    if !(1e-6..1e16).contains(&abs) {
         format!("{value:E}").into_bytes()
     } else {
         format!("{value}").into_bytes()
@@ -2607,12 +2663,29 @@ fn format_raw(
             tokens.push(format_real(ch));
             tokens.push(format_real(cv));
         }
+        (5, 34) => format_colour_table(cursor, state, tokens)?,
         _ => {
             let data = cursor.remaining_bytes().to_vec();
             if !data.is_empty() {
                 tokens.push(format_string(&data));
             }
             cursor.consume_rest();
+        }
+    }
+    Ok(())
+}
+
+fn format_colour_table(
+    cursor: &mut BinCursor,
+    state: &CodecState,
+    tokens: &mut Vec<Vec<u8>>,
+) -> Result<(), ClearTextError> {
+    let start = cursor.read_unsigned(state.colour_index_bits, "colour table start index")?;
+    tokens.push(format_unsigned(start));
+    while !cursor.is_empty() {
+        for _ in 0..3 {
+            let value = cursor.read_unsigned(state.colour_bits, "colour table colour component")?;
+            tokens.push(format_unsigned(value));
         }
     }
     Ok(())

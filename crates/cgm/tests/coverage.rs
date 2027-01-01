@@ -4,7 +4,7 @@
 
 use eikogram::{
     Arrangement, BaselineMode, Color, DrawBody, Fill, FillStyle, HatchStyle, ImageArrangement,
-    Item, RasterFormat, ShapeKind, Stroke, TextAnchor, Width,
+    Item, Matrix, RasterFormat, ShapeKind, Stroke, TextAnchor, Width,
 };
 use eikogram_cgm::eikogram::{project, Projection};
 use eikogram_cgm::{Document, Encoding};
@@ -227,8 +227,37 @@ fn a_direct_cell_array_projects_to_a_png_backed_image() {
     );
 }
 
+/// Applies the Eikogram Matrix convention (the row-vector form shared with
+/// EMF XFORM): `x' = m11*x + m21*y + dx`, `y' = m12*x + m22*y + dy`.
+fn apply_matrix(matrix: &Matrix, x: f64, y: f64) -> (f64, f64) {
+    (
+        matrix.m11 * x + matrix.m21 * y + matrix.dx,
+        matrix.m12 * x + matrix.m22 * y + matrix.dy,
+    )
+}
+
+fn indexed_header() -> Vec<u8> {
+    cat(&[
+        element(0, 1, &string("indexed")),
+        element(1, 1, &i16s(&[1])),
+        element(0, 3, &string("P")),
+        element(2, 6, &extent(0, 0, 100, 100)),
+    ])
+}
+
+fn cell(width: usize, height: usize, cells: &[u8]) -> Vec<u8> {
+    let mut params = cat(&[
+        point(0, 0),
+        point(20, 0),
+        point(0, 20),
+        i16s(&[width as i64, height as i64, 0, 1]),
+    ]);
+    params.extend_from_slice(cells);
+    params
+}
+
 #[test]
-fn rotated_cell_arrays_and_indexed_cell_arrays_are_reported_losses() {
+fn rotated_cell_arrays_and_indexed_cell_arrays_are_carried() {
     // Skewed parallelogram: q is not horizontal.
     let mut params = cat(&[
         point(0, 0),
@@ -241,6 +270,59 @@ fn rotated_cell_arrays_and_indexed_cell_arrays_are_reported_losses() {
         header(),
         element(0, 4, &[]),
         element(4, 9, &params),
+        footer(),
+    ]);
+    let projection = drawing_of(&bytes);
+    assert_eq!(projection.drawing.items.len(), 3);
+    let Item::GroupOpen { transform } = &projection.drawing.items[0] else {
+        panic!("group open");
+    };
+    // Output space is y-down: p=(0,100), q=(20,90), r=(0,80).
+    let expected = Matrix {
+        m11: 20.0,
+        m12: -10.0,
+        m21: 0.0,
+        m22: -20.0,
+        dx: 0.0,
+        dy: 100.0,
+    };
+    assert_eq!(*transform, expected);
+    // The matrix maps the image's unit square onto the parallelogram.
+    assert_eq!(apply_matrix(transform, 0.0, 0.0), (0.0, 100.0));
+    assert_eq!(apply_matrix(transform, 1.0, 0.0), (20.0, 90.0));
+    assert_eq!(apply_matrix(transform, 0.0, 1.0), (0.0, 80.0));
+    assert_eq!(apply_matrix(transform, 1.0, 1.0), (20.0, 70.0));
+    let Item::Draw(draw) = &projection.drawing.items[1] else {
+        panic!("rotated image draw");
+    };
+    let DrawBody::Image(image) = &draw.body else {
+        panic!("rotated image body");
+    };
+    assert_eq!(image.raster.format, RasterFormat::Png);
+    assert_eq!(
+        &image.raster.payload[..8],
+        &[137, 80, 78, 71, 13, 10, 26, 10]
+    );
+    assert_eq!(&image.raster.payload[16..24], &[0, 0, 0, 1, 0, 0, 0, 1]);
+    assert_eq!(
+        image.arrangement,
+        ImageArrangement::Placed {
+            x: 0.0,
+            y: 0.0,
+            width: 1.0,
+            height: 1.0,
+        }
+    );
+    assert_eq!(projection.drawing.items[2], Item::GroupClose);
+
+    // A degenerate parallelogram (collinear corners) is reported loudly and
+    // the raster is dropped.
+    let mut degenerate = cat(&[point(0, 0), point(20, 0), point(40, 0), i16s(&[1, 1, 0, 1])]);
+    degenerate.extend_from_slice(&[255, 0, 0]);
+    let bytes = cat(&[
+        header(),
+        element(0, 4, &[]),
+        element(4, 9, &degenerate),
         footer(),
     ]);
     let document = Document::parse(&bytes).unwrap();
@@ -256,16 +338,58 @@ fn rotated_cell_arrays_and_indexed_cell_arrays_are_reported_losses() {
     );
     assert!(projection.drawing.items.is_empty());
 
-    // Indexed colour mode cell array: one 8-bit colour index.
+    // Indexed colour mode cell array: one 8-bit colour index resolved by the
+    // COLOUR TABLE.
     let mut params = cat(&[point(0, 0), point(20, 0), point(0, 20), i16s(&[1, 1, 8, 1])]);
     params.push(5);
     let bytes = cat(&[
-        element(0, 1, &string("indexed")),
-        element(1, 1, &i16s(&[1])),
-        element(0, 3, &string("P")),
-        element(2, 6, &extent(0, 0, 100, 100)),
+        indexed_header(),
         element(0, 4, &[]),
+        element(5, 34, &[5, 0, 255, 0]), // index 5 -> green
         element(4, 9, &params),
+        footer(),
+    ]);
+    let projection = drawing_of(&bytes);
+    assert_eq!(projection.drawing.items.len(), 1);
+    let Item::Draw(indexed_draw) = &projection.drawing.items[0] else {
+        panic!("indexed image draw");
+    };
+    let DrawBody::Image(indexed_image) = &indexed_draw.body else {
+        panic!("indexed image body");
+    };
+    assert_eq!(
+        indexed_image.arrangement,
+        ImageArrangement::Placed {
+            x: 0.0,
+            y: 80.0,
+            width: 20.0,
+            height: 20.0,
+        }
+    );
+
+    // The resolved indexed raster is identical to the direct-colour raster.
+    let direct = cat(&[
+        header(),
+        element(0, 4, &[]),
+        element(4, 9, &cell(1, 1, &[0, 255, 0])),
+        footer(),
+    ]);
+    let direct_projection = drawing_of(&direct);
+    let Item::Draw(direct_draw) = &direct_projection.drawing.items[0] else {
+        panic!("direct image draw");
+    };
+    let DrawBody::Image(direct_image) = &direct_draw.body else {
+        panic!("direct image body");
+    };
+    assert_eq!(indexed_image, direct_image);
+
+    // An index the COLOUR TABLE does not define keeps its loss; the raster
+    // is dropped.
+    let bytes = cat(&[
+        indexed_header(),
+        element(0, 4, &[]),
+        element(5, 34, &[5, 0, 255, 0]),
+        element(4, 9, &cell(1, 1, &[6])),
         footer(),
     ]);
     let document = Document::parse(&bytes).unwrap();
@@ -275,10 +399,146 @@ fn rotated_cell_arrays_and_indexed_cell_arrays_are_reported_losses() {
             .losses
             .entries()
             .iter()
-            .any(|e| e.code == "cgm-indexed-colour"),
+            .any(|e| e.code == "cgm-indexed-colour" && e.detail.contains('6')),
         "{}",
         projection.losses
     );
+    assert!(projection.drawing.items.is_empty());
+}
+
+#[test]
+fn colour_table_entries_resolve_primitives_at_draw_time() {
+    // LINE COLOUR holds index 5; the COLOUR TABLE is redefined before the
+    // second polyline, so each primitive resolves against the table in force
+    // when it is drawn.
+    let line_a = cat(&[point(0, 0), point(50, 50)]);
+    let line_b = cat(&[point(10, 10), point(60, 60)]);
+    let bytes = cat(&[
+        indexed_header(),
+        element(0, 4, &[]),
+        element(5, 34, &[5, 255, 0, 0]), // index 5 -> red
+        element(5, 4, &[5]),             // LINE COLOUR index 5
+        element(4, 1, &line_a),
+        element(5, 34, &[5, 0, 0, 255]), // redefinition: index 5 -> blue
+        element(4, 1, &line_b),
+        footer(),
+    ]);
+    let projection = drawing_of(&bytes);
+    assert_eq!(projection.drawing.items.len(), 2);
+    for (item, expected) in projection
+        .drawing
+        .items
+        .iter()
+        .zip([Color::new(255, 0, 0), Color::new(0, 0, 255)])
+    {
+        let Item::Draw(draw) = item else {
+            panic!("polyline draw");
+        };
+        let Some(Stroke::Solid { color, .. }) = &draw.paint.stroke else {
+            panic!("polyline stroke");
+        };
+        assert_eq!(*color, expected);
+    }
+
+    // An undefined index keeps the loss and falls back to a grey colour.
+    let bytes = cat(&[
+        indexed_header(),
+        element(0, 4, &[]),
+        element(5, 4, &[7]),
+        element(4, 1, &line_a),
+        footer(),
+    ]);
+    let document = Document::parse(&bytes).unwrap();
+    let projection = project(&document);
+    assert!(
+        projection
+            .losses
+            .entries()
+            .iter()
+            .any(|e| e.code == "cgm-indexed-colour" && e.detail.contains("LINE COLOUR")),
+        "{}",
+        projection.losses
+    );
+    let Item::Draw(draw) = &projection.drawing.items[0] else {
+        panic!("polyline draw");
+    };
+    let Some(Stroke::Solid { color, .. }) = &draw.paint.stroke else {
+        panic!("polyline stroke");
+    };
+    assert_eq!(*color, Color::new(7, 7, 7));
+}
+
+#[test]
+fn clear_text_colour_table_resolves_indexed_primitives() {
+    let text = "BEGMF 'ct'; MFVERSION 1; BEGPIC 'P'; VDCEXT (0,0) (100,100); \
+                BEGPICBODY; COLRTABLE 5 0 255 0; LINECOLOUR 5; \
+                LINE (0,0) (50,50); ENDPIC; ENDMF;\n";
+    let document = Document::parse_cleartext(text.as_bytes()).expect("parses");
+    let projection = project(&document);
+    assert!(projection.is_faithful(), "{}", projection.losses);
+    let Item::Draw(draw) = &projection.drawing.items[0] else {
+        panic!("polyline draw");
+    };
+    assert_eq!(
+        draw.paint.stroke,
+        Some(Stroke::Solid {
+            color: Color::new(0, 255, 0),
+            width: Width::Scaled(1.0),
+            dash: None,
+            cap: None,
+            join: None,
+            #[cfg(feature = "gradients")]
+            opacity: 1.0,
+        })
+    );
+    let serialized = document.to_cleartext().expect("serializes");
+    assert!(String::from_utf8_lossy(&serialized).contains("COLRTABLE"));
+    let reparsed = Document::parse_cleartext(&serialized).expect("reparses");
+    assert_eq!(project(&reparsed).drawing, projection.drawing);
+}
+
+#[test]
+fn sixteen_bit_colour_indices_resolve_through_the_colour_table() {
+    // ISO/IEC 8632-3: COLOUR PRECISION (1,7) and COLOUR INDEX PRECISION
+    // (1,8) both 16-bit; the table's starting index and components are wide
+    // too.
+    let header16 = cat(&[
+        element(0, 1, &string("indexed16")),
+        element(1, 1, &i16s(&[1])),
+        element(1, 7, &i16s(&[16])),
+        element(1, 8, &i16s(&[16])),
+        element(0, 3, &string("P")),
+        element(2, 6, &extent(0, 0, 100, 100)),
+    ]);
+    let table = cat(&[
+        i16s(&[9]),            // starting index 9
+        i16s(&[65_535, 0, 0]), // red
+        i16s(&[0, 65_535, 0]), // green
+    ]);
+    let bytes = cat(&[
+        header16,
+        element(0, 4, &[]),
+        element(5, 34, &table),
+        element(5, 4, &i16s(&[9])),   // LINE COLOUR index 9
+        element(5, 22, &i16s(&[1])),  // INTERIOR STYLE solid
+        element(5, 23, &i16s(&[10])), // FILL COLOUR index 10
+        element(4, 1, &i16s(&[0, 0, 50, 50])),
+        element(4, 11, &extent(10, 10, 30, 30)),
+        footer(),
+    ]);
+    let projection = drawing_of(&bytes);
+    assert_eq!(projection.drawing.items.len(), 2);
+    let Item::Draw(line) = &projection.drawing.items[0] else {
+        panic!("polyline draw");
+    };
+    let Some(Stroke::Solid { color, .. }) = &line.paint.stroke else {
+        panic!("polyline stroke");
+    };
+    assert_eq!(*color, Color::new(255, 0, 0));
+    let Item::Draw(rect) = &projection.drawing.items[1] else {
+        panic!("rect draw");
+    };
+    assert_eq!(rect.paint.fill, Some(Fill::solid(Color::new(0, 255, 0))));
 }
 
 #[test]
@@ -508,6 +768,65 @@ fn text_projection_stays_intact_for_reference() {
 }
 
 #[test]
+fn indexed_pattern_table_cells_resolve_through_the_colour_table_at_fill_time() {
+    let mut table = cat(&[
+        i16s(&[1]),    // pattern index
+        i16s(&[2, 1]), // nx 2, ny 1
+        i16s(&[0]),    // local colour precision: current (indexed, 8-bit)
+    ]);
+    table.extend_from_slice(&[5, 6]);
+    let bytes = cat(&[
+        indexed_header(),
+        element(2, 18, &table), // PATTERN TABLE in the picture descriptor
+        element(0, 4, &[]),
+        element(5, 34, &[5, 255, 0, 0, 0, 255, 0]), // index 5 red, 6 green
+        element(5, 22, &i16s(&[2])),                // INTERIOR STYLE pattern
+        element(5, 25, &i16s(&[1])),                // PATTERN INDEX 1
+        element(4, 11, &extent(10, 10, 50, 50)),
+        footer(),
+    ]);
+    let projection = drawing_of(&bytes);
+    assert_eq!(projection.drawing.items.len(), 2);
+    assert!(matches!(
+        projection.drawing.items[0],
+        Item::DefineRasterPattern(_)
+    ));
+    let Item::Draw(rect) = &projection.drawing.items[1] else {
+        panic!("pattern-fill rect");
+    };
+    assert!(matches!(
+        rect.paint.fill,
+        Some(Fill {
+            style: FillStyle::PatternRef { .. },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn malformed_colour_tables_are_reported() {
+    for params in [&b""[..], &[5], &[5, 1, 2]] {
+        let bytes = cat(&[
+            indexed_header(),
+            element(0, 4, &[]),
+            element(5, 34, params),
+            footer(),
+        ]);
+        let document = Document::parse(&bytes).unwrap();
+        let projection = project(&document);
+        assert!(
+            projection
+                .losses
+                .entries()
+                .iter()
+                .any(|e| e.code == "cgm-decode" && e.detail.contains("COLOUR TABLE")),
+            "params {params:?}: {}",
+            projection.losses
+        );
+    }
+}
+
+#[test]
 fn no_new_projection_path_panics_on_empty_parameters() {
     for (class, id) in [
         (4, 3),
@@ -528,6 +847,7 @@ fn no_new_projection_path_panics_on_empty_parameters() {
         (5, 9),
         (5, 21),
         (5, 26),
+        (5, 34),
     ] {
         let bytes = cat(&[
             header(),

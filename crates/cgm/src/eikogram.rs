@@ -24,10 +24,14 @@
 //!
 //! Every projection carries an [`eikogram::LossReport`] (faithful or loud).
 //! The CGM stream's drawing content that the drawing model cannot carry —
-//! indexed colours, unsupported interior styles, non-solid line types,
-//! unsupported primitives (`POLYMARKER`, `CELL ARRAY`, `GENERALIZED DRAWING
-//! PRIMITIVE`, …), non-UTF-8 text, and so on — is recorded with a stable
-//! code and a human-readable detail. [`project`] always produces the partial
+//! indexed colours the COLOUR TABLE or the current picture does not define,
+//! unsupported interior styles, non-solid line types, unsupported primitives
+//! (`GENERALIZED DRAWING PRIMITIVE`, …), non-UTF-8 text, and so on — is
+//! recorded with a stable code and a human-readable detail. Rotated or
+//! skewed CELL ARRAYs are carried as unit-square images in an
+//! `Item::GroupOpen` transform (the parallelogram's origin, column and row
+//! vectors); indexed colours defined by a COLOUR TABLE resolve to RGB, while
+//! undefined indices keep their loss. [`project`] always produces the partial
 //! drawing alongside its loss report; the [`ToDrawing`] trait implementation
 //! returns `Err(report)` whenever the report is not faithful (the
 //! faithful-or-loud contract). Stream-level envelope metadata (delimiters,
