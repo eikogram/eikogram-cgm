@@ -12,6 +12,7 @@
 //! recorded in the [`LossReport`].
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use ::eikogram::{Color, LossReport};
 
@@ -34,8 +35,9 @@ pub(crate) struct Extent {
 
 /// An abstraction-space colour as decoded from the stream: a direct RGB
 /// colour (possibly quantised from a wider component precision), or an
-/// indexed colour that the drawing model cannot resolve without a colour
-/// table.
+/// indexed colour that resolves through the picture's COLOUR TABLE. An index
+/// the table does not define stays indexed and is reported as a loss when
+/// the primitive is built.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Ink {
     Rgb { color: Color, lossy: bool },
@@ -50,6 +52,17 @@ impl Ink {
         }
     }
 }
+
+/// One resolved entry of the current colour table: an 8-bit sRGB colour and
+/// whether the direct components were quantised on the way in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ColourEntry {
+    pub color: Color,
+    pub lossy: bool,
+}
+
+/// The current COLOUR TABLE: indexed colours map through it to RGB.
+pub(crate) type ColourTable = HashMap<i64, ColourEntry>;
 
 /// How a line/edge width value is interpreted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +120,8 @@ pub(crate) struct Style {
     pub marker_size: SizeValue,
     pub hatch_index: i64,
     pub pattern_index: i64,
+    /// The COLOUR TABLE in force when the primitive was emitted.
+    pub colour_table: Arc<ColourTable>,
 }
 
 impl Default for Style {
@@ -144,6 +159,7 @@ impl Default for Style {
             },
             hatch_index: 1,
             pattern_index: 1,
+            colour_table: Arc::new(ColourTable::new()),
         }
     }
 }
@@ -257,6 +273,7 @@ pub(crate) enum RawOp {
         nx: usize,
         ny: usize,
         cells: Vec<Ink>,
+        colour_table: Arc<ColourTable>,
     },
 }
 
@@ -410,6 +427,7 @@ struct DecodeState {
     marker_size_spec_mode: SizeMode,
     edge_width_spec_mode: SizeMode,
     style: Style,
+    colour_table: Arc<ColourTable>,
     font_list: Vec<String>,
     style_stack: Vec<Style>,
     line_reps: HashMap<i64, LineRep>,
@@ -440,6 +458,7 @@ impl Default for DecodeState {
             marker_size_spec_mode: SizeMode::Scaled,
             edge_width_spec_mode: SizeMode::Scaled,
             style: Style::default(),
+            colour_table: Arc::new(ColourTable::new()),
             font_list: Vec::new(),
             style_stack: Vec::new(),
             line_reps: HashMap::new(),
@@ -468,7 +487,17 @@ impl DecodeState {
         self.marker_size_spec_mode = SizeMode::Scaled;
         self.edge_width_spec_mode = SizeMode::Scaled;
         self.style = Style::default();
+        self.colour_table = Arc::new(ColourTable::new());
         self.style_stack.clear();
+    }
+
+    /// A copy of the current graphics state carrying the COLOUR TABLE in
+    /// force now, so a primitive resolves its indexed colours through the
+    /// table as it stood when the primitive was drawn.
+    fn snapshot_style(&self) -> Style {
+        let mut style = self.style.clone();
+        style.colour_table = Arc::clone(&self.colour_table);
+        style
     }
 
     fn apply_line_bundle(&mut self) {
@@ -696,27 +725,31 @@ impl<'a> Cursor<'a> {
 
     fn read_ink(&mut self, state: &DecodeState) -> Option<Ink> {
         match state.colour_selection_mode {
-            ColourSelectionMode::Direct => {
-                let bits = state.colour_bits;
-                let mut components = [0u8; 3];
-                let mut lossy = false;
-                for component in &mut components {
-                    let value = self.read_unsigned(bits)?;
-                    let (byte, quantised) = scale_component(value, bits);
-                    *component = byte;
-                    lossy |= quantised;
-                }
-                Some(Ink::Rgb {
-                    color: Color::new(components[0], components[1], components[2]),
-                    lossy,
-                })
-            }
+            ColourSelectionMode::Direct => read_direct_ink(self, state),
             ColourSelectionMode::Indexed => {
                 let index = self.read_unsigned(state.colour_index_bits)? as i64;
                 Some(Ink::Indexed(index))
             }
         }
     }
+}
+
+/// Reads one direct sRGB colour (three components of the colour precision,
+/// quantised to 8-bit sRGB).
+fn read_direct_ink(cursor: &mut Cursor, state: &DecodeState) -> Option<Ink> {
+    let bits = state.colour_bits;
+    let mut components = [0u8; 3];
+    let mut lossy = false;
+    for component in &mut components {
+        let value = cursor.read_unsigned(bits)?;
+        let (byte, quantised) = scale_component(value, bits);
+        *component = byte;
+        lossy |= quantised;
+    }
+    Some(Ink::Rgb {
+        color: Color::new(components[0], components[1], components[2]),
+        lossy,
+    })
 }
 
 fn scale_component(value: u64, bits: u8) -> (u8, bool) {
@@ -918,6 +951,46 @@ impl Decoder {
         );
     }
 
+    /// Parses a COLOUR TABLE: the first colour index, then direct RGB colours
+    /// for consecutive indices. The table replaces the current one from that
+    /// index onward; earlier entries stay.
+    fn decode_colour_table(&mut self, cursor: &mut Cursor, class: u8, id: u8) {
+        let Some(start) = cursor
+            .read_unsigned(self.state.colour_index_bits)
+            .and_then(|value| i64::try_from(value).ok())
+        else {
+            self.decode_error(class, id, "colour table start index");
+            return;
+        };
+        let mut entries = Vec::new();
+        while !cursor.is_empty() {
+            match read_direct_ink(cursor, &self.state) {
+                Some(Ink::Rgb { color, lossy }) => entries.push(ColourEntry { color, lossy }),
+                _ => {
+                    self.decode_error(class, id, "colour table entries");
+                    return;
+                }
+            }
+        }
+        if entries.is_empty() {
+            self.decode_error(class, id, "colour table entries");
+            return;
+        }
+        let mut table = (*self.state.colour_table).clone();
+        for (offset, entry) in entries.into_iter().enumerate() {
+            let Ok(offset) = i64::try_from(offset) else {
+                self.decode_error(class, id, "colour table index overflow");
+                return;
+            };
+            let Some(index) = start.checked_add(offset) else {
+                self.decode_error(class, id, "colour table index overflow");
+                return;
+            };
+            table.insert(index, entry);
+        }
+        self.state.colour_table = Arc::new(table);
+    }
+
     fn run(&mut self, class: u8, id: u8, params: &[u8]) {
         if spec_for(class, id).is_none() {
             self.loss.push(
@@ -956,7 +1029,19 @@ impl Decoder {
             | (0, 17) => {}
 
             // Metafile descriptors.
-            (1, 1) | (1, 2) | (1, 8) | (1, 9) | (1, 11) | (1, 12) | (1, 15) => {}
+            (1, 1) | (1, 2) | (1, 9) | (1, 11) | (1, 12) | (1, 15) => {}
+            (1, 8) => {
+                // ISO/IEC 8632-3 numbers COLOUR INDEX PRECISION as (1, 8),
+                // while the legacy inventory names (1, 8) MAX COLOUR INDEX.
+                // A precision-shaped value switches the colour index width;
+                // any other value (for example the legacy 255) is ignored.
+                if let Some(bits) = cursor
+                    .read_signed(self.state.integer_bits)
+                    .and_then(precision_bits)
+                {
+                    self.state.colour_index_bits = bits;
+                }
+            }
             (1, 3) => {
                 let value = cursor.read_signed(self.state.integer_bits);
                 match value {
@@ -1287,21 +1372,21 @@ impl Decoder {
             (4, 1) => match decode_points(&mut cursor, &self.state) {
                 Some(points) => self.ops.push(RawOp::Polyline {
                     points,
-                    style: self.state.style.clone(),
+                    style: self.state.snapshot_style(),
                 }),
                 None => self.decode_error(class, id, "point list"),
             },
             (4, 2) => match decode_points(&mut cursor, &self.state) {
                 Some(points) => self.ops.push(RawOp::DisjointPolyline {
                     points,
-                    style: self.state.style.clone(),
+                    style: self.state.snapshot_style(),
                 }),
                 None => self.decode_error(class, id, "point list"),
             },
             (4, 3) => match decode_points(&mut cursor, &self.state) {
                 Some(points) => self.ops.push(RawOp::PolyMarker {
                     points,
-                    style: self.state.style.clone(),
+                    style: self.state.snapshot_style(),
                 }),
                 None => self.decode_error(class, id, "point list"),
             },
@@ -1312,7 +1397,7 @@ impl Decoder {
                         position,
                         content,
                         face: self.state.current_face(),
-                        style: self.state.style.clone(),
+                        style: self.state.snapshot_style(),
                     }),
                     Err(_) => {
                         self.loss.push(
@@ -1338,7 +1423,7 @@ impl Decoder {
                                 position,
                                 content,
                                 face: self.state.current_face(),
-                                style: self.state.style.clone(),
+                                style: self.state.snapshot_style(),
                             });
                         } else {
                             self.loss.push(
@@ -1353,14 +1438,14 @@ impl Decoder {
             (4, 7) => match decode_points(&mut cursor, &self.state) {
                 Some(points) => self.ops.push(RawOp::Polygon {
                     points,
-                    style: self.state.style.clone(),
+                    style: self.state.snapshot_style(),
                 }),
                 None => self.decode_error(class, id, "point list"),
             },
             (4, 8) => match decode_polygon_set(&mut cursor, &self.state) {
                 Some(polygons) => self.ops.push(RawOp::PolygonSet {
                     polygons,
-                    style: self.state.style.clone(),
+                    style: self.state.snapshot_style(),
                 }),
                 None => self.decode_error(class, id, "polygon set parameters"),
             },
@@ -1400,6 +1485,7 @@ impl Decoder {
                                         nx: nx as usize,
                                         ny: ny as usize,
                                         cells,
+                                        colour_table: Arc::clone(&self.state.colour_table),
                                     });
                                 }
                                 None => self.decode_error(class, id, "cell array cells"),
@@ -1413,7 +1499,7 @@ impl Decoder {
                 Some(extent) => self.ops.push(RawOp::Rect {
                     p1: extent.p1,
                     p2: extent.p2,
-                    style: self.state.style.clone(),
+                    style: self.state.snapshot_style(),
                 }),
                 None => self.decode_error(class, id, "rectangle extent"),
             },
@@ -1424,7 +1510,7 @@ impl Decoder {
                     (Some(centre), Some(radius)) => self.ops.push(RawOp::Circle {
                         centre,
                         radius,
-                        style: self.state.style.clone(),
+                        style: self.state.snapshot_style(),
                     }),
                     _ => self.decode_error(class, id, "circle parameters"),
                 }
@@ -1449,7 +1535,7 @@ impl Decoder {
                             mid,
                             end,
                             close,
-                            style: self.state.style.clone(),
+                            style: self.state.snapshot_style(),
                         });
                     }
                     _ => self.decode_error(class, id, "circular arc parameters"),
@@ -1481,7 +1567,7 @@ impl Decoder {
                             end_vec: (ex, ey),
                             radius,
                             close,
-                            style: self.state.style.clone(),
+                            style: self.state.snapshot_style(),
                         });
                     }
                     _ => self.decode_error(class, id, "circular arc centre parameters"),
@@ -1496,7 +1582,7 @@ impl Decoder {
                         centre,
                         p1,
                         p2,
-                        style: self.state.style.clone(),
+                        style: self.state.snapshot_style(),
                     }),
                     _ => self.decode_error(class, id, "ellipse parameters"),
                 }
@@ -1529,7 +1615,7 @@ impl Decoder {
                             start_vec: (sx, sy),
                             end_vec: (ex, ey),
                             close,
-                            style: self.state.style.clone(),
+                            style: self.state.snapshot_style(),
                         });
                     }
                     _ => self.decode_error(class, id, "elliptical arc parameters"),
@@ -1716,6 +1802,7 @@ impl Decoder {
                     _ => self.decode_error(class, id, "edge visibility vocabulary"),
                 }
             }
+            (5, 34) => self.decode_colour_table(&mut cursor, class, id),
             (5, 11) | (5, 12) | (5, 13) | (5, 19) | (5, 20) => {}
 
             // External elements.
